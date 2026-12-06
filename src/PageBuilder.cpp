@@ -481,6 +481,9 @@ size_t PageBuilder::build(String& content, PageArgument& args) {
  * @return  false 
  */
 bool PageBuilder::canHandle(HTTPMethod requestMethod, PageBuilderUtil::URI_TYPE_SIGNATURE requestUri) {
+
+   PB_DBG("[%lu ms] canHandle check: %s\n", millis(), String(requestUri).c_str());
+
   if (_canHandle)
     return _canHandle(requestMethod, requestUri);
   else {
@@ -672,7 +675,10 @@ void PageBuilder::_handle(int code, WebServer& server) {
     // TransferEncoding:Chunked or ByteStream
     // Chunk transmission applies to both of these transmission schemes.
     PB_DBG("Chunked, ");
-    bool  firstOrder = true;
+#ifdef PB_DEBUG
+uint32_t tStart = millis();
+#endif
+     bool  firstOrder = true;
     if (_enc == Chunked) {
       // Chunks generate and send a page segment for each element of
       // PageElements. PageBuilder needs enough heap space to store a
@@ -683,15 +689,20 @@ void PageBuilder::_handle(int code, WebServer& server) {
         if (_cancel)
           return;
         else if (firstOrder) {
+//
+          server.client().setNoDelay(true);         // 1. Отправлять мелкие чанки и 0\r\n\r\n мгновенно без ожидания Нейгла
+          server.sendHeader("Connection", "close"); // 2. Сказать браузеру закрыть сокет сразу после получения 0\r\n\r\n
+
           server.setContentLength(CONTENT_LENGTH_UNKNOWN);
           server.send(code, "text/html", "");
           firstOrder = false;
         }
         server.sendContent_P(contentBlock.c_str());
         (void)(blkSize);
-        PB_DBG("blk:%u\n", blkSize);
+        PB_DBG("blk:%u (%lu ms)\n", blkSize, millis() - tStart);
         CLIENT_CLEAR(server.client());
       }
+      PB_DBG("Before final chunk: %lu ms\n", millis() - tStart);
     }
     else {
       // ByteStream sending is similar to a chunk, creates a segment of
@@ -736,6 +747,8 @@ void PageBuilder::_handle(int code, WebServer& server) {
       }
     }
     server.sendContent("");
+    server.client().flush(); // Ждем, пока LWIP вытолкнет остаток данных из TX-буфера
+    PB_DBG("After final chunk: %lu ms\n", millis() - tStart);
   }
 }
 
